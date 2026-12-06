@@ -97,6 +97,12 @@ export interface SyncClientOptions {
   /** Bounds a negotiation or a poll, not the SSE stream. Defaults to 10 s. */
   readonly requestTimeoutMs?: number | undefined;
   /**
+   * Awaited before each negotiation, poll and build check, outside `requestTimeoutMs`: a
+   * client that should not reach the server for now, such as a computer in a maintenance
+   * wake, holds its requests here instead of sending them.
+   */
+  readonly ready?: (() => Promise<void>) | undefined;
+  /**
    * Opens sockets, which a server whose platform holds them while it sleeps prefers: an
    * idle socket costs that server nothing. Without it the client offers server-sent events.
    */
@@ -266,6 +272,8 @@ export function createSyncClient(options: SyncClientOptions): SyncClient {
 
   const withTimeout = async <T>(run: (signal: AbortSignal) => Promise<T>): Promise<T> => {
     const mine = epoch;
+    await options.ready?.();
+    if (mine !== epoch) throw new StaleRequest();
     const own = new AbortController();
     inflight.add(own);
     let timer: ReturnType<typeof setTimeout> | undefined;

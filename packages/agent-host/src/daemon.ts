@@ -41,6 +41,7 @@ import { computerName, platformName, workspaceOf } from "./naming.js";
 import type { HostPaths } from "./paths.js";
 import { DEV_POLICY, loadPolicy, presenceDueAt, type RemotePolicy } from "./policy.js";
 import type { SessionPool } from "./pool.js";
+import { alwaysAwake, type Power } from "./power.js";
 import { type LocalPrompter, printable } from "./prompter.js";
 import { revokeGrant } from "./revoke.js";
 import { selfEntry } from "./self.js";
@@ -62,6 +63,8 @@ export interface DaemonDeps {
   readonly launcher: AgentLauncher;
   readonly prompter: LocalPrompter;
   readonly policy: RemotePolicy;
+  /** Requests to apps wait for a full wake; defaults to always awake. */
+  readonly power?: Power | undefined;
   /** The `service.lock` token of the `ensureService` that spawned this daemon, which holds the lock for it. */
   readonly lockToken?: string | undefined;
 }
@@ -577,6 +580,7 @@ export function createHostDaemon(deps: DaemonDeps): ServiceDaemon {
       hostName: name,
       platform,
       fetch: (input, init) => fetch(input, init),
+      awake: () => (deps.power ?? alwaysAwake).awake(),
       onWake: () => wake(state),
       onAgentsCheck: () => void checkAgents(),
       onWarm: (_link, agentId) => warm(state, agentId),
