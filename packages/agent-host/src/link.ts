@@ -46,7 +46,10 @@ export interface AppLinkDeps {
   readonly hostName: string;
   readonly platform: string;
   readonly fetch: typeof fetch;
-  /** Every request waits for it, outside its timeout; defaults to always awake. */
+  /**
+   * What the link sends on its own, its greeting, heartbeats and sync, waits for it outside
+   * its timeout, unless a turn runs here. Defaults to always awake.
+   */
   readonly awake?: (() => Promise<void>) | undefined;
   /** A turn may be waiting: claim until not_found, then ask for running turns' signals. */
   readonly onWake: (link: AppLink) => void;
@@ -241,14 +244,10 @@ export function createAppLink(grant: AppGrant, deps: AppLinkDeps): AppLink {
   };
 
   const awake = deps.awake ?? (() => Promise.resolve());
-  const whenAwake =
-    (inner: typeof fetch): typeof fetch =>
-    async (input, init) => {
-      await awake();
-      return inner(input, init);
-    };
+  /** A computer kept running in the dark, lid closed, still serves the turn it runs. */
+  const reachable = () => (deps.busy?.() ? Promise.resolve() : awake());
 
-  const timedFetch = whenAwake(untilHeaders(signedFetch, REQUEST_TIMEOUT_MS));
+  const timedFetch = untilHeaders(signedFetch, REQUEST_TIMEOUT_MS);
 
   const plugin = createPluginClient<ChatHostActionMap>(
     createActionClient({ baseUrl: origin, fetch: timedFetch }),
@@ -291,19 +290,17 @@ export function createAppLink(grant: AppGrant, deps: AppLinkDeps): AppLink {
   let beat: string | undefined;
   /** One heartbeat at a time: ticks that come while one waits, as in a dark wake, join it. */
   let beating: Promise<void> | undefined;
-  const unsignedFetch = whenAwake(
-    untilHeaders(async (input, init) => {
-      if (mode === "closed") throw new LinkDown("This app's link is closed.");
-      const request = new Request(input, init);
-      const response = await deps.fetch(request);
-      logEvent("http_request", {
-        method: request.method,
-        path: new URL(request.url).pathname,
-        status: response.status,
-      });
-      return response;
-    }, REQUEST_TIMEOUT_MS),
-  );
+  const unsignedFetch = untilHeaders(async (input, init) => {
+    if (mode === "closed") throw new LinkDown("This app's link is closed.");
+    const request = new Request(input, init);
+    const response = await deps.fetch(request);
+    logEvent("http_request", {
+      method: request.method,
+      path: new URL(request.url).pathname,
+      status: response.status,
+    });
+    return response;
+  }, REQUEST_TIMEOUT_MS);
   /** True unless the app no longer knows the token, as after it restarted. */
   const beatWith = async (token: string): Promise<boolean> => {
     const response = await unsignedFetch(`${origin}/_parlor/chat/beat`, {
@@ -355,6 +352,7 @@ export function createAppLink(grant: AppGrant, deps: AppLinkDeps): AppLink {
     heartbeat() {
       beating ??= (async () => {
         await welcomed;
+        await reachable();
         if (beat !== undefined) {
           if (await beatWith(beat)) return;
           beat = undefined;
@@ -378,6 +376,8 @@ export function createAppLink(grant: AppGrant, deps: AppLinkDeps): AppLink {
   const hello = async (): Promise<HostWelcome | undefined> => {
     for (let attempt = 0; ; attempt += 1) {
       if (mode !== "serving" && mode !== "draining") return undefined;
+      await reachable();
+      if (modeNow() !== "serving" && modeNow() !== "draining") return undefined;
       try {
         return await plugin.call("hostHello", {
           protocols: { min: 1, max: HOST_PROTOCOL },
@@ -424,7 +424,7 @@ export function createAppLink(grant: AppGrant, deps: AppLinkDeps): AppLink {
         );
         sync = createSyncClient({
           request: (path, init) => signedFetch(`${origin}${path}`, init),
-          ready: awake,
+          ready: reachable,
           connect: socketsAt(origin),
           coalesceMs: 0,
           reconnectMaxMs: RECONNECT_MAX_MS,

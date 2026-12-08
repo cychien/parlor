@@ -13,7 +13,7 @@ A new app has an **Agent** button in its header. It opens a sidebar where you ch
 
 After `parlor add auth`, each user connects their own computer instead: the sidebar shows a command such as `npx @parlor/agent-host connect http://localhost:5173`, which pairs that computer with the signed-in account. See [Auth](/parlor/guides/auth/).
 
-A connected computer that goes to sleep shows as offline, and a prompt sent meanwhile waits for it. A sleeping Mac also wakes in the dark for a few seconds every quarter hour or so (Power Nap and network maintenance). Parlor Host sends nothing to the app then and reconnects only when the Mac fully wakes, so a sleeping computer does not wake the app's server or its database through the night.
+A connected computer that goes to sleep shows as offline, and a prompt sent meanwhile waits for it. A sleeping Mac also wakes in the dark many times a night, without its display: for a few seconds, or for up to an hour or two on power (Power Nap, network and maintenance wakes). Parlor Host neither reconnects nor says it is there until the Mac fully wakes, so a sleeping computer does not wake the app's server or its database through the night. A turn already running carries on, as on a Mac kept running with its lid closed.
 
 In a production build without sign-in, chat is unavailable: `useChat().status` is `"unavailable"`, and the template's sidebar says so. `parlor build` warns about it.
 
