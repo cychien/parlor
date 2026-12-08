@@ -58,6 +58,7 @@ async function host() {
     { unregisterAgentTools, agentNames },
     { detectAgents, loadProfiles },
     { agentEnvironment },
+    { macCapabilities, systemPower },
   ] = await Promise.all([
     import("./acp.js"),
     import("@parlor/chat"),
@@ -76,6 +77,7 @@ async function host() {
     import("./agent-tools.js"),
     import("./agents.js"),
     import("./shell-path.js"),
+    import("./power.js"),
   ]);
   type Paths = ReturnType<typeof hostPaths>;
   type Grants = ReturnType<typeof fileGrantStore>;
@@ -97,6 +99,7 @@ async function host() {
       launcher: acpLauncher(),
       prompter,
       policy: DEFAULT_POLICY,
+      power: systemPower({ capabilities: macCapabilities }),
       lockToken: process.env[LOCK_TOKEN_ENV],
     });
   const disconnectFrom = async (origin: string) => {

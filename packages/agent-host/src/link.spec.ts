@@ -133,6 +133,74 @@ describe("an app link", () => {
     await link.stop();
   });
 
+  it("sends nothing to the app, its heartbeat and sync included, until the computer is awake", async () => {
+    const app = stubApp((seen) => {
+      if (seen.path.endsWith("/hostHello")) return data(welcome);
+      if (seen.path.endsWith("/sync/token")) return new Response(null, { status: 503 });
+      return data({ id: "t1" });
+    });
+    let wake: () => void = () => undefined;
+    const woken = new Promise<void>((resolve) => (wake = resolve));
+    const onWake = vi.fn();
+    const link = createAppLink(grant, deps(app.fetch, { onWake, awake: () => woken }));
+    link.start();
+    const beats = [link.api.heartbeat(), link.api.heartbeat(), link.api.heartbeat()];
+    await settle();
+    expect(app.seen).toEqual([]);
+
+    wake();
+    await vi.waitFor(() => expect(onWake).toHaveBeenCalled());
+    await Promise.all(beats);
+    const paths = app.seen.map((seen) => seen.path);
+    expect(paths).toEqual(
+      expect.arrayContaining([
+        "/_parlor/chat/actions/hostHello",
+        "/_parlor/chat/heartbeat",
+        "/_parlor/sync/token",
+      ]),
+    );
+    expect(paths.filter((path) => path === "/_parlor/chat/heartbeat")).toHaveLength(1);
+    await link.stop();
+  });
+
+  it("serves a turn that runs while the computer is kept running in the dark", async () => {
+    const app = stubApp((seen) => {
+      if (seen.path.endsWith("/hostHello")) return data(welcome);
+      if (seen.path.endsWith("/sync/token")) return new Response(null, { status: 503 });
+      if (seen.path.endsWith("/stream")) return new Response(null, { status: 204 });
+      return data({ id: "t1" });
+    });
+    const link = createAppLink(
+      grant,
+      deps(app.fetch, { awake: () => new Promise(() => undefined), busy: () => true }),
+    );
+    link.start();
+    await link.api.heartbeat();
+    link.api.stream({
+      turnId,
+      frames: [
+        {
+          type: "delta",
+          itemId: asId("item", "u1.1"),
+          kind: "reply",
+          offset: 0,
+          text: "Hi",
+        },
+      ],
+    });
+    await link.api.calls.call("hostAppend", { turnId, items: [] });
+    const paths = app.seen.map((seen) => seen.path);
+    expect(paths).toEqual(
+      expect.arrayContaining([
+        "/_parlor/chat/actions/hostHello",
+        "/_parlor/chat/heartbeat",
+        "/_parlor/chat/stream",
+        "/_parlor/chat/actions/hostAppend",
+      ]),
+    );
+    await link.stop();
+  });
+
   it("keeps one stream post in flight per turn, merges what came meanwhile, and appends after it", async () => {
     let release: () => void = () => undefined;
     const held = new Promise<void>((resolve) => (release = resolve));

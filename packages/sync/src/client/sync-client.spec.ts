@@ -550,6 +550,50 @@ describe("createSyncClient", () => {
     );
     client.stop();
   });
+
+  it("sends nothing until ready, and does not count the wait against the request timeout", async () => {
+    let wake: () => void = () => undefined;
+    const woken = new Promise<void>((resolve) => (wake = resolve));
+    const request = vi.fn(async () =>
+      Response.json({
+        protocol: 1,
+        transport: "poll",
+        endpoint: "",
+        pollIntervalMs: 100,
+      }),
+    );
+    const onError = vi.fn();
+    const client = createSyncClient({
+      request,
+      onEvents: vi.fn(),
+      onError,
+      requestTimeoutMs: 1000,
+      ready: () => woken,
+    });
+    client.start();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(request).not.toHaveBeenCalled();
+    expect(onError).not.toHaveBeenCalled();
+
+    wake();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(request.mock.calls[0]?.[0]).toContain("/sync/token");
+    expect(client.transport).toBe("poll");
+    client.stop();
+  });
+
+  it("sends nothing it was waiting to send once stopped", async () => {
+    let wake: () => void = () => undefined;
+    const woken = new Promise<void>((resolve) => (wake = resolve));
+    const request = vi.fn(async () => Response.json({}));
+    const client = createSyncClient({ request, onEvents: vi.fn(), ready: () => woken });
+    client.start();
+    await vi.advanceTimersByTimeAsync(0);
+    client.stop();
+    wake();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(request).not.toHaveBeenCalled();
+  });
 });
 
 describe("createSyncClient negotiation retries", () => {

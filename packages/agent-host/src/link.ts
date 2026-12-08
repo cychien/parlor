@@ -46,6 +46,11 @@ export interface AppLinkDeps {
   readonly hostName: string;
   readonly platform: string;
   readonly fetch: typeof fetch;
+  /**
+   * What the link sends on its own, its greeting, heartbeats and sync, waits for it outside
+   * its timeout, unless a turn runs here. Defaults to always awake.
+   */
+  readonly awake?: (() => Promise<void>) | undefined;
   /** A turn may be waiting: claim until not_found, then ask for running turns' signals. */
   readonly onWake: (link: AppLink) => void;
   /** A tab asked this computer to look again for the agents installed on it. */
@@ -238,6 +243,10 @@ export function createAppLink(grant: AppGrant, deps: AppLinkDeps): AppLink {
     return response;
   };
 
+  const awake = deps.awake ?? (() => Promise.resolve());
+  /** A computer kept running in the dark, lid closed, still serves the turn it runs. */
+  const reachable = () => (deps.busy?.() ? Promise.resolve() : awake());
+
   const timedFetch = untilHeaders(signedFetch, REQUEST_TIMEOUT_MS);
 
   const plugin = createPluginClient<ChatHostActionMap>(
@@ -279,6 +288,8 @@ export function createAppLink(grant: AppGrant, deps: AppLinkDeps): AppLink {
 
   /** What the app handed out for heartbeats that carry no credential, once it has. */
   let beat: string | undefined;
+  /** One heartbeat at a time: ticks that come while one waits, as in a dark wake, join it. */
+  let beating: Promise<void> | undefined;
   const unsignedFetch = untilHeaders(async (input, init) => {
     if (mode === "closed") throw new LinkDown("This app's link is closed.");
     const request = new Request(input, init);
@@ -338,13 +349,17 @@ export function createAppLink(grant: AppGrant, deps: AppLinkDeps): AppLink {
       stream.pending.push(...batch.frames);
       if (!stream.posting) stream.posting = flush(batch.turnId, stream);
     },
-    async heartbeat() {
-      await welcomed;
-      if (beat !== undefined) {
-        if (await beatWith(beat)) return;
-        beat = undefined;
-      }
-      beat = await beatOf(await post("heartbeat", {}));
+    heartbeat() {
+      beating ??= (async () => {
+        await welcomed;
+        await reachable();
+        if (beat !== undefined) {
+          if (await beatWith(beat)) return;
+          beat = undefined;
+        }
+        beat = await beatOf(await post("heartbeat", {}));
+      })().finally(() => (beating = undefined));
+      return beating;
     },
   };
 
@@ -361,6 +376,8 @@ export function createAppLink(grant: AppGrant, deps: AppLinkDeps): AppLink {
   const hello = async (): Promise<HostWelcome | undefined> => {
     for (let attempt = 0; ; attempt += 1) {
       if (mode !== "serving" && mode !== "draining") return undefined;
+      await reachable();
+      if (modeNow() !== "serving" && modeNow() !== "draining") return undefined;
       try {
         return await plugin.call("hostHello", {
           protocols: { min: 1, max: HOST_PROTOCOL },
@@ -407,6 +424,7 @@ export function createAppLink(grant: AppGrant, deps: AppLinkDeps): AppLink {
         );
         sync = createSyncClient({
           request: (path, init) => signedFetch(`${origin}${path}`, init),
+          ready: reachable,
           connect: socketsAt(origin),
           coalesceMs: 0,
           reconnectMaxMs: RECONNECT_MAX_MS,

@@ -76,6 +76,13 @@ export {
 export { pair, PAIRING_TIMEOUT_MS, type PairInput, type PairOutcome } from "./pairing.js";
 export { type HostPaths, hostPaths } from "./paths.js";
 export {
+  alwaysAwake,
+  macCapabilities,
+  type Power,
+  type PowerDeps,
+  systemPower,
+} from "./power.js";
+export {
   approvalFor,
   changePolicy,
   DEFAULT_POLICY,
